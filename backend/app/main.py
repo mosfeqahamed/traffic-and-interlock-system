@@ -35,8 +35,12 @@ def _cors_origins() -> list[str]:
     origins = list(LOCAL_ORIGINS)
     for raw in os.getenv("CORS_ORIGINS", "").split(","):
         o = raw.strip().rstrip("/")
-        if o:
-            origins.append(o if "://" in o else f"https://{o}")
+        if not o:
+            continue
+        if "://" not in o:
+            # Render's fromService `host` is the bare service name -> <name>.onrender.com
+            o = f"https://{o}" if "." in o else f"https://{o}.onrender.com"
+        origins.append(o)
     return origins
 
 

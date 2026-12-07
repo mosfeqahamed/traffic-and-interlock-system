@@ -9,7 +9,10 @@ function resolveApiBase(raw: string | undefined): string {
   const v = (raw ?? '').trim().replace(/\/+$/, '')
   if (!v) return ''
   if (/^https?:\/\//.test(v)) return v
-  return /^(localhost|127\.0\.0\.1)(:|$)/.test(v) ? `http://${v}` : `https://${v}`
+  if (/^(localhost|127\.0\.0\.1)(:|$)/.test(v)) return `http://${v}`
+  // Render's fromService `host` is the bare service name (e.g. "my-api-abcd"):
+  // its public address is <name>.onrender.com.
+  return v.includes('.') ? `https://${v}` : `https://${v}.onrender.com`
 }
 
 export const API_BASE: string = resolveApiBase(import.meta.env.VITE_API_BASE)
