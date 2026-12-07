@@ -1,0 +1,46 @@
+# Render Blueprint (no Docker): New -> Blueprint -> select this repository.
+#
+#   factory-interlock-api      Python web service (FastAPI) -> Neon Postgres
+#   factory-interlock-console  Static site (React build) -> calls the API over CORS
+#
+# DATABASE_URL is your Neon connection string. `sync: false` makes Render ask for
+# it in the dashboard, so the secret never lives in git.
+services:
+  - type: web
+    name: factory-interlock-api
+    runtime: python
+    plan: free
+    # Same AWS region as the Neon database (us-east-2) -> ~1 ms DB round trips.
+    region: ohio
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    # Exactly ONE worker: each junction's actor lives in-process (README, concurrency).
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers --forwarded-allow-ips="*"
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: DATABASE_URL
+        sync: false
+      - key: SEED_DEFAULT_JUNCTION
+        value: "1"
+      - key: CORS_ORIGINS
+        fromService:
+          type: web
+          name: factory-interlock-console
+          property: host
+
+  - type: web
+    name: factory-interlock-console
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: VITE_API_BASE
+        fromService:
+          type: web
+          name: factory-interlock-api
+          property: host

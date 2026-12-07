@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.hypothesis/
+backend/data/
+
+# Node
+node_modules/
+frontend/dist/
+
+# Local env / editor
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/
+.DS_Store
+.claude/settings.local.json
+*.tsbuildinfo

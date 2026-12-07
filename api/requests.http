@@ -1,0 +1,225 @@
+### Factory Traffic & Bay Interlock - API collection
+### Works with the VS Code "REST Client" extension or JetBrains HTTP Client.
+### Interactive OpenAPI docs are also served at http://localhost:8000/docs
+
+@base = http://localhost:8000/api
+@jid = A
+
+### Health / actor stats
+GET {{base}}/health
+
+### ---------------------------------------------------------------- junctions
+### List junctions
+GET {{base}}/junctions
+
+### Live snapshot (desired vs actual signals, queues, mode, controller, scores)
+GET {{base}}/junctions/{{jid}}
+
+### Create Junction B (default NS/EW two-phase layout)
+POST {{base}}/junctions
+Content-Type: application/json
+
+{ "junction_id": "B", "name": "Junction B" }
+
+### Create a narrow-corridor junction: one approach at a time, custom green limits
+POST {{base}}/junctions
+Content-Type: application/json
+
+{
+  "junction_id": "C",
+  "name": "Corridor C",
+  "phases": [
+    { "name": "N", "directions": ["NORTH"] },
+    { "name": "E", "directions": ["EAST"] },
+    { "name": "S", "directions": ["SOUTH"] },
+    { "name": "W", "directions": ["WEST"] }
+  ],
+  "timing": { "min_green_s": 8, "max_green_s": 45 }
+}
+
+### INVALID: a phase mixing NS and EW is rejected (422)
+POST {{base}}/junctions
+Content-Type: application/json
+
+{ "junction_id": "X", "name": "Bad", "phases": [{ "name": "ALL", "directions": ["NORTH", "EAST"] }] }
+
+### INVALID: yellow shorter than the 5s safety minimum (422)
+POST {{base}}/junctions
+Content-Type: application/json
+
+{ "junction_id": "Y", "name": "Bad timing", "timing": { "yellow_s": 3 } }
+
+### Live stream (Server-Sent Events) - open in a browser or `curl -N`
+GET {{base}}/junctions/{{jid}}/stream
+
+### ---------------------------------------------------------------- telemetry
+### Truck arrives from EAST
+POST {{base}}/telemetry/events
+Content-Type: application/json
+
+{
+  "event_id": "evt-0001",
+  "event_type": "VEHICLE_ARRIVED",
+  "junction_id": "{{jid}}",
+  "vehicle_id": "TRK-17",
+  "vehicle_type": "TRUCK",
+  "direction": "EAST",
+  "sequence_no": 1,
+  "timestamp": "2026-12-07T10:00:00Z"
+}
+
+### Same event again -> outcome DUPLICATE, queue unchanged
+POST {{base}}/telemetry/events
+Content-Type: application/json
+
+{
+  "event_id": "evt-0001",
+  "event_type": "VEHICLE_ARRIVED",
+  "junction_id": "{{jid}}",
+  "vehicle_id": "TRK-17",
+  "vehicle_type": "TRUCK",
+  "direction": "EAST",
+  "sequence_no": 1,
+  "timestamp": "2026-12-07T10:00:00Z"
+}
+
+### Truck clears (direction optional for CLEARED)
+POST {{base}}/telemetry/events
+Content-Type: application/json
+
+{
+  "event_id": "evt-0002",
+  "event_type": "VEHICLE_CLEARED",
+  "junction_id": "{{jid}}",
+  "vehicle_id": "TRK-17",
+  "vehicle_type": "TRUCK",
+  "sequence_no": 2,
+  "timestamp": "2026-12-07T10:00:20Z"
+}
+
+### Out-of-order: CLEARED(seq 2) before ARRIVED(seq 1) -> IGNORED then STALE; queue never < 0
+POST {{base}}/telemetry/events
+Content-Type: application/json
+
+{ "event_id": "evt-ooo-2", "event_type": "VEHICLE_CLEARED", "junction_id": "{{jid}}", "vehicle_id": "FLT-9",
+  "vehicle_type": "FORKLIFT", "sequence_no": 2, "timestamp": "2026-12-07T10:01:02Z" }
+
+###
+POST {{base}}/telemetry/events
+Content-Type: application/json
+
+{ "event_id": "evt-ooo-1", "event_type": "VEHICLE_ARRIVED", "junction_id": "{{jid}}", "vehicle_id": "FLT-9",
+  "vehicle_type": "FORKLIFT", "direction": "NORTH", "sequence_no": 1, "timestamp": "2026-12-07T10:01:00Z" }
+
+### Emergency vehicle from NORTH -> preemption (YELLOW -> ALL_RED -> GREEN NS)
+POST {{base}}/telemetry/events
+Content-Type: application/json
+
+{
+  "event_id": "evt-amb-1",
+  "event_type": "VEHICLE_ARRIVED",
+  "junction_id": "{{jid}}",
+  "vehicle_id": "AMB-1",
+  "vehicle_type": "EMERGENCY",
+  "direction": "NORTH",
+  "sequence_no": 1,
+  "timestamp": "2026-12-07T10:02:00Z"
+}
+
+### Emergency vehicle clears -> previous mode resumes
+POST {{base}}/telemetry/events
+Content-Type: application/json
+
+{ "event_id": "evt-amb-2", "event_type": "VEHICLE_CLEARED", "junction_id": "{{jid}}", "vehicle_id": "AMB-1",
+  "vehicle_type": "EMERGENCY", "sequence_no": 2, "timestamp": "2026-12-07T10:02:30Z" }
+
+### MALFORMED: unknown vehicle_type, string sequence_no -> 422
+POST {{base}}/telemetry/events
+Content-Type: application/json
+
+{ "event_id": "bad-1", "event_type": "VEHICLE_ARRIVED", "junction_id": "{{jid}}", "vehicle_id": "x",
+  "vehicle_type": "BICYCLE", "direction": "NORTH", "sequence_no": "1", "timestamp": "now" }
+
+### ---------------------------------------------------------------- commands
+### Manual GREEN for the EW phase for 90s (command_id makes retries idempotent)
+POST {{base}}/junctions/{{jid}}/commands
+Content-Type: application/json
+
+{ "command_type": "MANUAL_GREEN_REQUEST", "phase": "EW", "operator_id": "operator-1", "duration_s": 90, "command_id": "op1-0001" }
+
+### Manual GREEN by direction (resolved to the phase that contains it)
+POST {{base}}/junctions/{{jid}}/commands
+Content-Type: application/json
+
+{ "command_type": "MANUAL_GREEN_REQUEST", "direction": "NORTH", "operator_id": "operator-2" }
+
+### Return to automatic (also resets DEGRADED / FAIL_SAFE)
+POST {{base}}/junctions/{{jid}}/commands
+Content-Type: application/json
+
+{ "command_type": "RETURN_TO_AUTOMATIC", "operator_id": "operator-1" }
+
+### INVALID: raw signal writes are not part of the API (422)
+POST {{base}}/junctions/{{jid}}/commands
+Content-Type: application/json
+
+{ "command_type": "SET_SIGNAL", "operator_id": "x", "signals": { "NORTH": "GREEN" } }
+
+### ---------------------------------------------------------------- controller simulation
+### Simulator behaviour: AUTO_ACK | MANUAL_ACK | AUTO_NACK | OFFLINE (silent)
+PUT {{base}}/controller/{{jid}}/behavior
+Content-Type: application/json
+
+{ "mode": "MANUAL_ACK", "latency_ms": 150 }
+
+### ACK the pending command (command_id optional -> current pending command)
+POST {{base}}/controller/ack
+Content-Type: application/json
+
+{ "junction_id": "{{jid}}", "result": "ACK" }
+
+### NACK -> DEGRADED
+POST {{base}}/controller/ack
+Content-Type: application/json
+
+{ "junction_id": "{{jid}}", "result": "NACK" }
+
+### Delayed ACK (delivered in 4s; ACK timeout is 3s -> DEGRADED, then late ACK ignored)
+POST {{base}}/controller/ack
+Content-Type: application/json
+
+{ "junction_id": "{{jid}}", "result": "ACK", "delay_ms": 4000 }
+
+### ACK but report signals that differ from desired -> STATE_MISMATCH -> DEGRADED
+POST {{base}}/controller/ack
+Content-Type: application/json
+
+{ "junction_id": "{{jid}}", "result": "ACK", "reported_signals": { "NORTH": "GREEN" } }
+
+### Controller reports OFFLINE -> FAIL_SAFE
+POST {{base}}/controller/ack
+Content-Type: application/json
+
+{ "junction_id": "{{jid}}", "result": "OFFLINE" }
+
+### Back to automatic acknowledgements
+PUT {{base}}/controller/{{jid}}/behavior
+Content-Type: application/json
+
+{ "mode": "AUTO_ACK", "latency_ms": 150 }
+
+### ---------------------------------------------------------------- audit
+### Full history (newest first)
+GET {{base}}/junctions/{{jid}}/history?limit=50
+
+### Filter: event types + direction + mode
+GET {{base}}/junctions/{{jid}}/history?event_type=VEHICLE_ARRIVED,VEHICLE_CLEARED&direction=EAST&mode=AUTOMATIC
+
+### Filter: faults and controller problems
+GET {{base}}/junctions/{{jid}}/history?event_type=FAULT_ENTERED,CONTROLLER_NACK,CONTROLLER_TIMEOUT,STATE_MISMATCH
+
+### Pagination: rows older than id 120
+GET {{base}}/junctions/{{jid}}/history?before_id=120&limit=50
+
+### Event types present in the log (for filter dropdowns)
+GET {{base}}/junctions/{{jid}}/history/event-types
